@@ -230,6 +230,109 @@ func scratchDirectory() throws -> URL {
         #expect(info.headline == "me@example.com")
     }
 
+    func varint(_ value: Int) -> [UInt8] {
+        var out: [UInt8] = []
+        var rest = value
+        while rest >= 0x80 {
+            out.append(UInt8(rest & 0x7f) | 0x80)
+            rest >>= 7
+        }
+        out.append(UInt8(rest))
+        return out
+    }
+
+    func snappyLiterals(_ bytes: [UInt8]) -> [UInt8] {
+        var out = varint(bytes.count)
+        var start = 0
+        while start < bytes.count {
+            let count = min(60, bytes.count - start)
+            out.append(UInt8((count - 1) << 2))
+            out += bytes[start..<(start + count)]
+            start += count
+        }
+        return out
+    }
+
+    func levelDBLog(_ payload: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = []
+        var start = 0
+        while start < payload.count {
+            let remaining = LevelDBFiles.logBlockSize - out.count % LevelDBFiles.logBlockSize
+            if remaining < LevelDBFiles.logHeaderSize {
+                out += Array(repeating: 0, count: remaining)
+                continue
+            }
+            let count = min(payload.count - start, remaining - LevelDBFiles.logHeaderSize)
+            out += [0, 0, 0, 0, UInt8(count & 0xff), UInt8(count >> 8), 1]
+            out += payload[start..<(start + count)]
+            start += count
+        }
+        return out
+    }
+
+    func levelDBBlock(key: [UInt8], value: [UInt8]) -> [UInt8] {
+        [0] + varint(key.count) + varint(value.count) + key + value + [0, 0, 0, 0, 1, 0, 0, 0]
+    }
+
+    func levelDBTable(value: [UInt8]) -> [UInt8] {
+        let data = levelDBBlock(key: [0x6b], value: value)
+        var out = data + [0, 0, 0, 0, 0]
+        let index = levelDBBlock(key: [0x6c], value: varint(0) + varint(data.count))
+        let indexOffset = out.count
+        out += index + [0, 0, 0, 0, 0]
+        var footer = varint(0) + varint(0) + varint(indexOffset) + varint(index.count)
+        footer += Array(repeating: 0, count: 40 - footer.count)
+        return out + footer + LevelDBFiles.tableMagic
+    }
+
+    func compressedAccountValue(uuid: String) -> [UInt8] {
+        var value: [UInt8] = [0xff, 0x0f, 0x6f] + Array(repeating: 0x41, count: 40000)
+        value += v8("uuid") + v8(uuid) + v8("email_address") + v8("inline@example.com") + v8("full_name") + v8("Inline User")
+        return [0x00, 0x01] + AccountInspector.compressedValueMarker + snappyLiterals(value)
+    }
+
+    func inlineFixture(file: String, contents: [UInt8]) throws -> (URL, String) {
+        let dir = try scratchDirectory()
+        let uuid = "8019eb2b-dcc5-4a26-b9d2-ba2090f4b14d"
+        try Data(#"{"lastKnownAccountUuid":"\#(uuid)"}"#.utf8).write(to: dir.appending(path: "config.json"))
+        let store = dir.appending(path: "IndexedDB/https_claude.ai_0.indexeddb.leveldb")
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        try Data(contents).write(to: store.appending(path: file))
+        return (dir, uuid)
+    }
+
+    @Test func snappyDecompressesLiteralsAndOverlappingCopies() {
+        let compressed: [UInt8] = [10, 0x0c, 0x61, 0x62, 0x63, 0x64, 0x09, 0x04]
+        #expect(Snappy.decompress(compressed, at: 0, maxLength: 64) == Array("abcdabcdab".utf8))
+        #expect(Snappy.decompress(compressed, at: 0, maxLength: 9) == nil)
+        #expect(Snappy.decompress([10, 0x0c, 0x61, 0x62, 0x63, 0x64, 0x09, 0x05], at: 0, maxLength: 64) == nil)
+        #expect(Snappy.decompress(Array(compressed.dropLast()), at: 0, maxLength: 64) == nil)
+    }
+
+    @Test func readsCompressedAccountFromLevelDBLog() throws {
+        let uuid = "8019eb2b-dcc5-4a26-b9d2-ba2090f4b14d"
+        let (dir, _) = try inlineFixture(file: "000067.log", contents: levelDBLog(compressedAccountValue(uuid: uuid)))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let info = AccountInspector.inspect(provider: .claude, dataDirectory: dir, toolConfigDirectory: dir, home: dir)
+        #expect(info.email == "inline@example.com")
+        #expect(info.fullName == "Inline User")
+    }
+
+    @Test func readsCompressedAccountFromLevelDBTable() throws {
+        let uuid = "8019eb2b-dcc5-4a26-b9d2-ba2090f4b14d"
+        let (dir, _) = try inlineFixture(file: "000069.ldb", contents: levelDBTable(value: compressedAccountValue(uuid: uuid)))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let info = AccountInspector.inspect(provider: .claude, dataDirectory: dir, toolConfigDirectory: dir, home: dir)
+        #expect(info.email == "inline@example.com")
+    }
+
+    @Test func ignoresCompressedRecordOfAnotherAccount() throws {
+        let (dir, _) = try inlineFixture(file: "000067.log", contents: levelDBLog(compressedAccountValue(uuid: "11111111-2222-3333-4444-555555555555")))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let info = AccountInspector.inspect(provider: .claude, dataDirectory: dir, toolConfigDirectory: dir, home: dir)
+        #expect(info.email == nil)
+    }
+
     @Test func emptyFolderMeansNoAccount() throws {
         let dir = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
