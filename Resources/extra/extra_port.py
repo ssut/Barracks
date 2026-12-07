@@ -108,6 +108,26 @@ def run(command, **options):
     return subprocess.run(command, check=True, text=True, **options)
 
 
+def fetch_pinned(repository, commits):
+    short = ", ".join(commit[:12] for commit in commits)
+    attempts = [
+        ("shallow", ["fetch", "--quiet", "--depth=1", "origin", *commits]),
+        ("full", ["fetch", "--quiet", "origin", *commits]),
+    ]
+    failures = []
+    for mode, arguments in attempts:
+        started = datetime.datetime.now()
+        result = subprocess.run(["git", "-C", str(repository), *arguments], text=True, capture_output=True)
+        seconds = (datetime.datetime.now() - started).total_seconds()
+        if result.returncode == 0:
+            log("INFO", f"Fetched {len(commits)} pinned claude-desktop-extra commits ({short}) with a {mode} fetch in {seconds:.1f}s.")
+            return
+        detail = (result.stderr or result.stdout).strip()
+        failures.append(f"{mode}: exit {result.returncode}: {detail}")
+        log("WARN", f"The {mode} fetch of pinned claude-desktop-extra commits ({short}) failed with exit {result.returncode} after {seconds:.1f}s: {detail}")
+    raise RuntimeError("Could not fetch pinned claude-desktop-extra commits: " + " | ".join(failures))
+
+
 def sync_repository(support_root):
     support_root = pathlib.Path(support_root).expanduser()
     support_root.mkdir(parents=True, exist_ok=True)
@@ -125,26 +145,31 @@ def sync_repository(support_root):
         run(["git", "init", "--quiet", str(repository)])
         run(["git", "-C", str(repository), "remote", "add", "origin", UPSTREAM_URL])
         log("INFO", "Initialized claude-desktop-extra source directory.")
-    commits = []
+    pins = []
     for generation in GENERATIONS:
-        pins = [("base", generation["commit"])] + [("overlay", overlay["commit"]) for overlay in generation.get("overlays", [])]
-        for role, pinned in pins:
-            present = subprocess.run(
-                ["git", "-C", str(repository), "cat-file", "-e", f"{pinned}^{{commit}}"],
-                capture_output=True,
-            ).returncode == 0
-            if not present:
-                run(["git", "-C", str(repository), "fetch", "--quiet", "--depth=1", "origin", pinned], capture_output=True)
-                log("INFO", f"Fetched pinned claude-desktop-extra {role} commit {pinned[:12]} for {generation['id']}.")
-            resolved = subprocess.check_output(
-                ["git", "-C", str(repository), "rev-parse", f"{pinned}^{{commit}}"],
-                text=True,
-            ).strip()
-            if resolved != pinned:
-                raise RuntimeError(f"claude-desktop-extra resolved {pinned} to {resolved}")
-            log("INFO", f"Using pinned claude-desktop-extra {role} {pinned[:12]} for {generation['id']}.")
-            if resolved not in commits:
-                commits.append(resolved)
+        pins.append(("base", generation["commit"], generation["id"]))
+        pins.extend(("overlay", overlay["commit"], generation["id"]) for overlay in generation.get("overlays", []))
+    missing = []
+    for _, pinned, _ in pins:
+        present = subprocess.run(
+            ["git", "-C", str(repository), "cat-file", "-e", f"{pinned}^{{commit}}"],
+            capture_output=True,
+        ).returncode == 0
+        if not present and pinned not in missing:
+            missing.append(pinned)
+    if missing:
+        fetch_pinned(repository, missing)
+    commits = []
+    for role, pinned, owner in pins:
+        resolved = subprocess.check_output(
+            ["git", "-C", str(repository), "rev-parse", f"{pinned}^{{commit}}"],
+            text=True,
+        ).strip()
+        if resolved != pinned:
+            raise RuntimeError(f"claude-desktop-extra resolved {pinned} to {resolved}")
+        log("INFO", f"Using pinned claude-desktop-extra {role} {pinned[:12]} for {owner}.")
+        if resolved not in commits:
+            commits.append(resolved)
     return commits
 
 
