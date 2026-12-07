@@ -496,6 +496,56 @@ def adapt_claude_6_6395(source):
     (source / "patches/core/fix_profile_window_title.nim").write_text(TITLE_PATCH_6_6395)
 
 
+def adapt_claude_18_19841(source):
+    adapt_claude_6_6395(source)
+    replace_text(
+        source / "patches/community/add_feature_files_quick_open.nim",
+        r"\{return [\w$]+\.utilityProcess\.fork\(([\w$]+),([\w$]+),([\w$]+)\)\}" + '"""',
+        r"\{(?:return |let [\w$]+=)[\w$]+\.utilityProcess\.fork\(([\w$]+),([\w$]+),([\w$]+)\)[;}]" + '"""',
+        1,
+    )
+    title = source / "patches/core/fix_profile_window_title.nim"
+    replace_text(
+        title,
+        "proc apply*(input: string): string =\n",
+        'const MAIN_FACTORY_CALL = re2(r"=>([\\w$]+)\\(new [\\w$]+\\.BrowserWindow\\([\\w$]+\\)\\)")\n'
+        "const FACTORY_BODY_WINDOW = 400\n"
+        "\n"
+        "proc builtByMainFactory(s: string, a, b: int): bool =\n"
+        "  for m in s.findAll(MAIN_FACTORY_CALL, a):\n"
+        "    if m.boundaries.a >= b:\n"
+        "      break\n"
+        '    let head = s.find("function " & s[m.group(0)] & "(")\n'
+        '    if head >= 0 and s.find(".MAIN_WINDOW)", head, min(s.len - 1, head + FACTORY_BODY_WINDOW)) >= 0:\n'
+        "      return true\n"
+        "  false\n"
+        "\n"
+        "proc apply*(input: string): string =\n",
+        1,
+    )
+    replace_text(
+        title,
+        "  if sites.len != 1:\n"
+        '    echo &"  [FAIL] main-window title lock call: {sites.len} matches, expected 1"\n'
+        "    quit(1)\n"
+        "  let site = sites[0]\n"
+        "  let floor = max(0, site.a - CONSTRUCTION_WINDOW)\n"
+        '  if result.find(".BrowserWindow(", floor, site.a) < 0 or not result.assignedNear(site.win, floor, site.a):\n'
+        '    echo "  [FAIL] main-window construction not found before the title lock call"\n'
+        "    quit(1)\n",
+        "  var mains: seq[tuple[a, b: int, win: string]]\n"
+        "  for candidate in sites:\n"
+        "    let floor = max(0, candidate.a - CONSTRUCTION_WINDOW)\n"
+        "    if result.assignedNear(candidate.win, floor, candidate.a) and result.builtByMainFactory(floor, candidate.a):\n"
+        "      mains.add candidate\n"
+        "  if mains.len != 1:\n"
+        '    echo &"  [FAIL] main-window title lock call: {mains.len} of {sites.len} call sites follow the MAIN_WINDOW factory, expected 1"\n'
+        "    quit(1)\n"
+        "  let site = mains[0]\n",
+        1,
+    )
+
+
 def compile_patches(source, patches):
     for executable in ("nim", "nimble", "make", "xcrun"):
         if shutil.which(executable) is None:
@@ -519,6 +569,39 @@ def compile_patches(source, patches):
 HEADER_RE = re.compile(r"@patch-(target|type):\s*(\S+)")
 BUNDLE_FORMAT = 2
 GENERATIONS = [
+    {
+        "id": "claude-18.19841",
+        "minimum_claude": "18.19841.0",
+        "commit": "adc0509f90a37427911a0de2cafb61ca62d39804",
+        "overlays": [
+            {
+                "commit": "fc1fc197bf43f8215800a4d990ca81e4f9b8b156",
+                "paths": [
+                    "js/files_quick_open_worker.js",
+                    "patches/community/add_feature_files_quick_open.nim",
+                    "patches/community/add_feature_files_quick_open_worker.nim",
+                ],
+            },
+        ],
+        "adapt": adapt_claude_18_19841,
+        "main_append": WINDOW_CONTROLS_HOOK + "\n" + FONTS_MAIN + "\n",
+        "patches": [
+            "core/add_feature_custom_themes",
+            "core/add_feature_extra_settings",
+            "core/add_feature_extra_settings_bridge",
+            "core/add_growthbook_overrides",
+            "core/fix_profile_window_title",
+            "community/add_feature_theme_picker",
+            "community/add_feature_diff_views",
+            "community/add_feature_diff_views_bridge",
+            "community/add_feature_files_quick_open",
+            "community/add_feature_files_quick_open_bridge",
+            "community/add_feature_files_quick_open_worker",
+            "community/add_feature_panel_tabs",
+            "community/add_feature_panel_tabs_bridge",
+            "community/add_feature_window_controls",
+        ],
+    },
     {
         "id": "claude-6.28899",
         "minimum_claude": "6.28899.0",

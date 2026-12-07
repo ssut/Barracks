@@ -467,6 +467,9 @@ func scratchDirectory() throws -> URL {
             ".vite/build/index.chunk-a1.js": Data("var one=1;".utf8),
             ".vite/build/index.chunk-b2.js": Data("var two=2;".utf8),
             ".vite/build/mainView.js": Data("view();".utf8),
+            ".vite/build/worker/host.js": Data("const sdk=require(\"./sdk-x1.js\");host();".utf8),
+            ".vite/build/worker/sdk-x1.js": Data("scorer();".utf8),
+            ".vite/build/worker/other.js": Data("unrelated();".utf8),
         ], to: asar)
         return try AsarArchive.open(asar)
     }
@@ -549,6 +552,16 @@ func scratchDirectory() throws -> URL {
         let written = try AsarArchive.open(output)
         #expect(try written.verifyIntegrity(of: ".vite/build/index.chunk-b2.js"))
         #expect(String(decoding: try written.readFile(".vite/build/index.chunk-a1.js"), as: UTF8.self) == "var one=1;")
+    }
+
+    @Test func stagesRequiredSiblingModulesWithTheirTarget() throws {
+        let f = try fixture(patches: [
+            ("p1", ".vite/build/worker/host.js", Self.script("grep -q 'scorer();' \"$1\"\nif grep -q 'unrelated();' \"$1\"; then exit 4; fi\nprintf 'tail();' >> \"$1\"")),
+        ])
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let replacements = try only(f)
+        #expect(Set(replacements.keys) == [".vite/build/index.js", ".vite/build/worker/sdk-x1.js"])
+        #expect(String(decoding: replacements[".vite/build/worker/sdk-x1.js"]!, as: UTF8.self) == "scorer();tail();")
     }
 
     @Test func rejectsAlreadyPatchedInput() throws {

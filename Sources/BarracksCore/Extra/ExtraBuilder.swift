@@ -339,15 +339,32 @@ public enum ExtraBuilder {
         let stem = dot.map { String(fileName[..<$0]) } ?? fileName
         let suffix = dot.map { String(fileName[$0...]) } ?? ""
         let directory = parent(of: target)
-        _ = try archive.readFile(target)
-        let chunks = try archive.childFiles(of: directory)
+        let entry = try archive.readFile(target)
+        let siblings = try archive.childFiles(of: directory)
+        let chunks = siblings
             .filter { candidate in
                 guard candidate != fileName, candidate.hasPrefix(stem), candidate.hasSuffix(suffix), candidate.count >= stem.count + suffix.count else { return false }
                 return candidate.dropFirst(stem.count).dropLast(suffix.count).contains(".chunk-")
             }
             .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let required = requiredSiblings(in: entry, among: Set(siblings), excluding: Set(chunks + [fileName]), suffix: suffix)
+        if !required.isEmpty {
+            Log.info("extra.required_siblings_staged", ["target": target, "count": String(required.count), "files": required.joined(separator: ",")])
+        }
         let prefix = directory.isEmpty ? "" : directory + "/"
-        return [target] + chunks.map { prefix + $0 }
+        return [target] + (chunks + required).map { prefix + $0 }
+    }
+
+    static func requiredSiblings(in content: Data, among siblings: Set<String>, excluding: Set<String>, suffix: String) -> [String] {
+        guard let pattern = try? NSRegularExpression(pattern: #"require\(["'`]\./([^"'`/]+)["'`]\)"#) else { return [] }
+        let text = String(decoding: content, as: UTF8.self)
+        var found = Set<String>()
+        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range(at: 1), in: text) else { continue }
+            let name = String(text[range])
+            if name.hasSuffix(suffix), siblings.contains(name), !excluding.contains(name) { found.insert(name) }
+        }
+        return found.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
     }
 
     static func marker(for name: String) -> Data {
