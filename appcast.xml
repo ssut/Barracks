@@ -6,6 +6,17 @@
     <description>Most recent updates to Barracks</description>
     <language>en</language>
     <item>
+      <title>0.1.6</title>
+      <pubDate>Thu, 24 Dec 2026 01:35:23 +0000</pubDate>
+      <sparkle:version>202612241028</sparkle:version>
+      <sparkle:shortVersionString>0.1.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown">- chore(release): bump version to 0.1.6
+- fix(extra): support Claude 19.56994 with its own patch set</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/ssut/Barracks/releases</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/ssut/Barracks/releases/download/v0.1.6/Barracks-0.1.6.dmg" length="10671467" type="application/octet-stream" sparkle:edSignature="Cb0zvoif+Vajtsac2pNkMzovtAN34jcCcCmxl35zimiLrQ7epGa/E+G3qD7MEQZ7r29v6SWfliWf9F4wzi9yDg==" />
+    </item>
+    <item>
       <title>0.1.5</title>
       <pubDate>Mon, 07 Dec 2026 06:12:28 +0000</pubDate>
       <sparkle:version>202612071505</sparkle:version>
