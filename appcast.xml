@@ -6,6 +6,18 @@
     <description>Most recent updates to Barracks</description>
     <language>en</language>
     <item>
+      <title>0.1.8</title>
+      <pubDate>Thu, 24 Dec 2026 04:24:10 +0000</pubDate>
+      <sparkle:version>202612241318</sparkle:version>
+      <sparkle:shortVersionString>0.1.8</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown">- chore(release): bump version to 0.1.8
+- feat(extra): apply Extra to the Default Claude
+- fix(extra): keep the Settings sidebar when an Extra page opens</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/ssut/Barracks/releases</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/ssut/Barracks/releases/download/v0.1.8/Barracks-0.1.8.dmg" length="10782297" type="application/octet-stream" sparkle:edSignature="pEHN7OaEqrrSJSsn52ABmnwR3LWFn4HEUt+tJcrwcgMnBEbGBmCjVWCJm/jYsmRpD2iFnMGuB+svpZ11r9pFCg==" />
+    </item>
+    <item>
       <title>0.1.7</title>
       <pubDate>Thu, 24 Dec 2026 01:59:25 +0000</pubDate>
       <sparkle:version>202612241054</sparkle:version>
