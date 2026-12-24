@@ -6,6 +6,17 @@
     <description>Most recent updates to Barracks</description>
     <language>en</language>
     <item>
+      <title>0.1.7</title>
+      <pubDate>Thu, 24 Dec 2026 01:59:25 +0000</pubDate>
+      <sparkle:version>202612241054</sparkle:version>
+      <sparkle:shortVersionString>0.1.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown">- chore(release): bump version to 0.1.7
+- fix(extra): stop Command+Shift+T from also reopening a closed session</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/ssut/Barracks/releases</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/ssut/Barracks/releases/download/v0.1.7/Barracks-0.1.7.dmg" length="10671477" type="application/octet-stream" sparkle:edSignature="6bza/1op7k+xFZy8TCrswXKtID+6Efo5ciFwR1tC/oA/JeC73HS2RUKIxTotG+4GZKDf788Jh4+tkX+IndMVCA==" />
+    </item>
+    <item>
       <title>0.1.6</title>
       <pubDate>Thu, 24 Dec 2026 01:35:23 +0000</pubDate>
       <sparkle:version>202612241028</sparkle:version>
