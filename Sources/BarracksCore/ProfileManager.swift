@@ -400,6 +400,17 @@ public final class ProfileManager: Sendable {
     public func sourceInstallation(for profile: Profile, main given: AppInstallation? = nil) throws -> AppInstallation {
         let main = try given ?? installation(for: profile.provider)
         guard profile.provider == .claude, main.provider == .claude else { return main }
+        return try originalClaude(for: main)
+    }
+
+    func originalClaude(for main: AppInstallation) throws -> AppInstallation {
+        if let record = DefaultExtra.record(of: main) {
+            guard let original = DefaultExtra.original(for: record, paths: paths) else {
+                throw BarracksError.extraUnavailable("The original of the Default Claude is missing. Remove Extra from Default to download it again.")
+            }
+            Log.debug("claude.source", ["source": "default_extra_original"])
+            return original
+        }
         switch LegacyClaudeWork.mainState(of: main, paths: paths) {
         case .clean:
             return main
@@ -408,8 +419,98 @@ public final class ProfileManager: Sendable {
                 throw BarracksError.extraUnavailable("The Default Claude was modified by the old Claude Work script and its original backup is missing. Reinstall Claude.")
             }
             let source = try LegacyClaudeWork.pristineInstallation(pristine)
-            Log.debug("profile.source", ["profile": profile.id.uuidString, "source": "legacy_pristine"])
+            Log.debug("claude.source", ["source": "legacy_pristine"])
             return source
+        }
+    }
+
+    public func defaultExtraStatus(of main: AppInstallation, latest: ClaudeRelease? = nil) -> DefaultExtraStatus {
+        guard let record = DefaultExtra.record(of: main) else { return DefaultExtraStatus(applied: false) }
+        if let latest, latest.isNewer(than: main.version) {
+            return DefaultExtraStatus(applied: true, staleness: .appUpdated(from: main.version, to: latest.version))
+        }
+        if record.builderVersion < ProfileAppBuilder.builderVersion { return DefaultExtraStatus(applied: true, staleness: .builderUpdated) }
+        let expected = try? ExtraBuilder.signature(sourceSHA256: record.sourceSHA256, claudeVersion: main.version)
+        if let expected, expected != record.extraSignature { return DefaultExtraStatus(applied: true, staleness: .extraChanged) }
+        return DefaultExtraStatus(applied: true)
+    }
+
+    public func applyDefaultExtra(release: ClaudeRelease? = nil, restartIfRunning: Bool, progress: @Sendable (BuildStep) -> Void = { _ in }) throws {
+        try changeDefault("default-extra-apply", restartIfRunning: restartIfRunning) { official, workDir in
+            progress(.preflight)
+            if let reason = extraStatus().reason { throw BarracksError.extraUnavailable(reason) }
+            let main = official.installation
+            try builder.checkDiskSpace(installation: main, additional: release == nil ? 0 : ClaudeReleaseFeed.downloadAllowance)
+            let found: AppInstallation
+            if let release {
+                guard release.isNewer(than: main.version) else {
+                    throw BarracksError.downloadFailed("\(release.version) is not newer than \(main.version)")
+                }
+                progress(.downloading)
+                found = try ClaudeReleaseFeed.download(release, into: workDir)
+            } else {
+                found = try originalClaude(for: main)
+            }
+            let sha = try FingerprintCache.shared.sha256(for: found)
+            let source = try DefaultExtra.keepOriginal(found, sourceSHA256: sha, paths: paths)
+            return try builder.buildDefaultExtra(from: source, sourceSHA256: sha, workDir: workDir, progress: progress)
+        } progress: { progress($0) }
+    }
+
+    public func removeDefaultExtra(restartIfRunning: Bool, progress: @Sendable (BuildStep) -> Void = { _ in }) throws {
+        try changeDefault("default-extra-remove", restartIfRunning: restartIfRunning) { official, workDir in
+            progress(.preflight)
+            guard let record = DefaultExtra.record(of: official.installation) else {
+                throw BarracksError.extraUnavailable("Extra is not applied to the Default Claude.")
+            }
+            if let original = DefaultExtra.original(for: record, paths: paths) {
+                progress(.copying)
+                let staged = workDir.appending(path: "original/\(AppProvider.claude.appBundleName)", directoryHint: .isDirectory)
+                _ = try FileOps.cloneOrCopyTree(from: original.appURL, to: staged)
+                progress(.verifying)
+                try CodeSigner.verifyOfficial(appURL: staged, provider: .claude)
+                return staged
+            }
+            progress(.downloading)
+            return try ClaudeReleaseFeed.download(try ClaudeReleaseFeed.latest(), into: workDir).appURL
+        } progress: { progress($0) }
+    }
+
+    func changeDefault(_ operation: String, restartIfRunning: Bool, prepare: (OfficialProfile, URL) throws -> URL, progress: (BuildStep) -> Void) throws {
+        try exclusiveOperation(operation) {
+            let official = try official(for: .claude)
+            let main = official.installation
+            if !restartIfRunning, officialState(official).isRunning { throw BarracksError.profileRunning("Claude") }
+            Log.notice("default_extra.change_start", ["operation": operation, "app": main.appURL.path, "version": main.version])
+            defer {
+                let override = settings().override(for: .claude)
+                DefaultExtra.pruneOriginals(candidates: AppLocator.candidateURLs(provider: .claude, paths: paths, override: override), paths: paths)
+            }
+            try builder.withStaging("default") { workDir in
+                let staged = try prepare(official, workDir)
+                let wasRunning = officialState(official).isRunning
+                if wasRunning {
+                    guard restartIfRunning else { throw BarracksError.profileRunning("Claude") }
+                    progress(.quitting)
+                    try stopOfficial(official, force: false)
+                }
+                let result = Result {
+                    try DefaultExtra.waitForUpdater(of: main)
+                    progress(.installing)
+                    try DefaultExtra.replace(main, with: staged, paths: paths)
+                }
+                if wasRunning { relaunchDefault() }
+                try result.get()
+            }
+            Log.notice("default_extra.change_done", ["operation": operation, "app": main.appURL.path])
+        }
+    }
+
+    func relaunchDefault() {
+        do {
+            _ = try launchOfficial(try official(for: .claude))
+        } catch {
+            Log.error("default_extra.relaunch_failed", ["error": error.localizedDescription])
         }
     }
 

@@ -454,6 +454,43 @@ struct OfficialDetailView: View {
         }
     }
 
+    func defaultExtraConfirm(running: Bool) -> ConfirmSpec? {
+        guard provider == .claude, let action = model.defaultExtraAction else { return nil }
+        let patched = running
+            ? "Claude restarts, and macOS asks again for your password and app permissions."
+            : "macOS asks again for your password and app permissions."
+        switch action {
+        case .apply:
+            return ConfirmSpec(title: "Apply Extra to Default?", message: patched, actions: [
+                ConfirmAction(label: "Apply", isDefault: true) { model.confirmDefaultExtra() },
+            ])
+        case .rebuild:
+            return ConfirmSpec(title: "Rebuild Default?", message: patched, actions: [
+                ConfirmAction(label: "Rebuild", isDefault: true) { model.confirmDefaultExtra() },
+            ])
+        case .update(let release):
+            return ConfirmSpec(title: "Update Claude to \(release.version)?", message: patched, actions: [
+                ConfirmAction(label: "Update", isDefault: true) { model.confirmDefaultExtra() },
+            ])
+        case .remove:
+            return ConfirmSpec(title: "Remove Extra from Default?", message: running ? "Claude restarts." : nil, actions: [
+                ConfirmAction(label: "Remove", isDefault: true) { model.confirmDefaultExtra() },
+            ])
+        }
+    }
+
+    var extraHint: String? { provider == .claude ? model.defaultExtraHint : nil }
+    var extraApplied: Bool { provider == .claude && model.defaultExtra.applied }
+
+    func versionDetail(_ installation: AppInstallation) -> (String, Color?) {
+        guard extraApplied else { return (installation.signatureSummary, nil) }
+        switch model.defaultExtra.staleness {
+        case .current: return ("Up to date", nil)
+        case .appUpdated(_, let to): return ("→ \(to)", .orange)
+        default: return ("Rebuild needed", .orange)
+        }
+    }
+
     func officialConfirm(_ row: OfficialRow, force: Bool) -> ConfirmSpec? {
         guard let request = model.quitting, request.force == force, request.target.officialProvider == provider else { return nil }
         let name = "\(provider.displayName) Default"
@@ -471,7 +508,7 @@ struct OfficialDetailView: View {
             let installation = row.official.installation
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    DetailHeader(tint: nil, iconName: provider.officialIconName, provider: provider, title: "Default", state: row.state) {
+                    DetailHeader(tint: nil, iconName: provider.officialIconName, provider: provider, title: "Default", state: row.state, rebuildHint: extraHint, badge: extraApplied ? "Extra" : nil) {
                         RunControls(
                             running: row.state.isRunning,
                             tint: .accentColor,
@@ -479,7 +516,7 @@ struct OfficialDetailView: View {
                             busy: model.isBusy,
                             rebuildHint: nil,
                             stopConfirm: officialConfirm(row, force: false),
-                            menuConfirm: officialConfirm(row, force: true) ?? legacyConfirm,
+                            menuConfirm: officialConfirm(row, force: true) ?? legacyConfirm ?? defaultExtraConfirm(running: row.state.isRunning),
                             onDismissConfirm: { model.dismissConfirmations() },
                             onStart: { model.launchOfficial(row) },
                             onStop: { model.requestQuit(.official(row)) },
@@ -488,6 +525,21 @@ struct OfficialDetailView: View {
                             Button("Change \(provider.appBundleName)…") { model.chooseApp(for: provider) }
                             Button("Show App in Finder") { model.reveal(installation.appURL.path(percentEncoded: false)) }
                             Button("Show Data in Finder") { model.reveal(row.dataPath) }
+                            if provider == .claude && (extraApplied || model.extraStatus.isAvailable) {
+                                Divider()
+                                switch model.defaultExtraRefresh {
+                                case .update(let release):
+                                    Button("Update Claude…") { model.requestDefaultExtra(.update(release)) }
+                                        .disabled(model.isBusy)
+                                case .rebuild:
+                                    Button("Rebuild…") { model.requestDefaultExtra(.rebuild) }
+                                        .disabled(model.isBusy)
+                                default:
+                                    EmptyView()
+                                }
+                                Button(extraApplied ? "Remove Extra…" : "Apply Extra…") { model.requestDefaultExtra(extraApplied ? .remove : .apply) }
+                                    .disabled(model.isBusy)
+                            }
                             if provider == .claude && (model.legacy.canImportWork || model.legacy.canRestoreDefault) {
                                 Divider()
                                 if model.legacy.canImportWork {
@@ -508,7 +560,7 @@ struct OfficialDetailView: View {
                     AccountCard(info: model.accounts[row.dataPath], provider: provider)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 12) {
                         StatCard(title: "Storage", value: Formatting.bytes(model.storage[row.dataPath]))
-                        StatCard(title: "\(provider.displayName) version", value: installation.version, detail: installation.signatureSummary)
+                        StatCard(title: "\(provider.displayName) version", value: installation.version, detail: versionDetail(installation).0, tint: versionDetail(installation).1)
                     }
                     DetailsSection {
                         InfoRow(title: "Last active", value: row.state.isRunning ? "Running now" : Formatting.relative(model.lastActivity[row.dataPath]))

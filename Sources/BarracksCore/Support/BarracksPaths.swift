@@ -60,6 +60,7 @@ public struct BarracksPaths: Sendable, Equatable {
     public var profilesDataRoot: URL { supportRoot.appending(path: "Profiles", directoryHint: .isDirectory) }
     public var stagingRoot: URL { supportRoot.appending(path: "Staging", directoryHint: .isDirectory) }
     public var computerUseAppsRoot: URL { supportRoot.appending(path: "Apps.noindex", directoryHint: .isDirectory) }
+    public var originalsRoot: URL { supportRoot.appending(path: "Originals.noindex", directoryHint: .isDirectory) }
     public var logFileURL: URL { logsRoot.appending(path: "barracks.jsonl") }
 
     public func ensureBaseDirectories() throws {

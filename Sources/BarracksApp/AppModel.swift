@@ -20,6 +20,31 @@ enum LegacyAction {
     case importWork
 }
 
+enum DefaultExtraAction: Equatable {
+    case apply
+    case rebuild
+    case update(ClaudeRelease)
+    case remove
+
+    var eventName: String {
+        switch self {
+        case .apply: "default_extra_applied"
+        case .rebuild: "default_extra_rebuilt"
+        case .update: "default_extra_updated"
+        case .remove: "default_extra_removed"
+        }
+    }
+
+    var busyMessage: String {
+        switch self {
+        case .apply: "Applying Extra to Default"
+        case .rebuild: "Rebuilding Default"
+        case .update(let release): "Updating Claude to \(release.version)"
+        case .remove: "Removing Extra from Default"
+        }
+    }
+}
+
 struct QuitRequest {
     var target: QuitTarget
     var force: Bool
@@ -72,6 +97,8 @@ final class AppModel {
     var unmanagedClones: [UnmanagedClone] = []
     var extraStatus: ExtraPatchStatus = .ready
     var legacy = LegacyClaudeWorkState()
+    var defaultExtra = DefaultExtraStatus(applied: false)
+    var latestClaude: ClaudeRelease?
     var showingNewProfile = false
     var newProfileProvider: AppProvider = .claude
     var newProfileProviderLocked = false
@@ -79,10 +106,13 @@ final class AppModel {
     var deletingProfile: Profile?
     var quitting: QuitRequest?
     var legacyAction: LegacyAction?
+    var defaultExtraAction: DefaultExtraAction?
     var verification: (title: String, bundle: VerificationReport, runtime: VerificationReport)?
 
     private var timer: Timer?
     private var storageTask: Task<Void, Never>?
+    @ObservationIgnored private var lastReleaseCheck: Date?
+    private static let releaseCheckInterval: TimeInterval = 3600
 
     init(manager: ProfileManager = ProfileManager()) {
         self.manager = manager
@@ -196,6 +226,7 @@ final class AppModel {
             let extraInfo = await Task.detached(priority: .utility) { (manager.extraStatus(), manager.legacyState()) }.value
             extraStatus = extraInfo.0
             legacy = extraInfo.1
+            await refreshDefaultExtra()
             if let loadError = loaded.4 { errorMessage = loadError }
             switch selection {
             case .profile(let id) where !rows.contains(where: { $0.id == id }):
@@ -212,7 +243,42 @@ final class AppModel {
         }
     }
 
+    var defaultExtraHint: String? {
+        defaultExtra.staleness.needsRebuild ? defaultExtra.staleness.summary : nil
+    }
+
+    func refreshDefaultExtra() async {
+        guard let main = officials[.claude]?.official.installation else {
+            defaultExtra = DefaultExtraStatus(applied: false)
+            return
+        }
+        let manager = manager
+        let latest = latestClaude
+        defaultExtra = await Task.detached(priority: .utility) { manager.defaultExtraStatus(of: main, latest: latest) }.value
+        checkClaudeRelease()
+    }
+
+    func checkClaudeRelease() {
+        guard defaultExtra.applied, !isBusy else { return }
+        if let lastReleaseCheck, Date().timeIntervalSince(lastReleaseCheck) < Self.releaseCheckInterval { return }
+        lastReleaseCheck = Date()
+        Task {
+            let found = await Task.detached(priority: .utility) { () -> ClaudeRelease? in
+                do {
+                    return try ClaudeReleaseFeed.latest()
+                } catch {
+                    Log.warning("app.claude_release_check_failed", ["error": error.localizedDescription])
+                    return nil
+                }
+            }.value
+            guard let found, found != latestClaude else { return }
+            latestClaude = found
+            await refreshDefaultExtra()
+        }
+    }
+
     func refreshRuntime() {
+        checkClaudeRelease()
         for index in rows.indices {
             let state = manager.state(of: rows[index].profile)
             if state != rows[index].state { rows[index].state = state }
@@ -363,12 +429,42 @@ final class AppModel {
         quitting = nil
         deletingProfile = nil
         legacyAction = nil
+        defaultExtraAction = nil
+    }
+
+    var defaultExtraRefresh: DefaultExtraAction? {
+        guard defaultExtra.applied, defaultExtra.staleness.needsRebuild else { return nil }
+        if case .appUpdated = defaultExtra.staleness { return latestClaude.map { .update($0) } }
+        return .rebuild
+    }
+
+    func requestDefaultExtra(_ action: DefaultExtraAction) {
+        Task { @MainActor in
+            quitting = nil
+            deletingProfile = nil
+            legacyAction = nil
+            defaultExtraAction = action
+        }
+    }
+
+    func confirmDefaultExtra() {
+        guard let action = defaultExtraAction else { return }
+        defaultExtraAction = nil
+        Log.notice("app.default_extra_confirmed", ["action": action.eventName])
+        perform(action.busyMessage, event: TelemetryEvent(name: action.eventName)) { manager, progress in
+            switch action {
+            case .apply, .rebuild: try manager.applyDefaultExtra(restartIfRunning: true, progress: progress)
+            case .update(let release): try manager.applyDefaultExtra(release: release, restartIfRunning: true, progress: progress)
+            case .remove: try manager.removeDefaultExtra(restartIfRunning: true, progress: progress)
+            }
+        }
     }
 
     func requestLegacy(_ action: LegacyAction) {
         Task { @MainActor in
             quitting = nil
             deletingProfile = nil
+            defaultExtraAction = nil
             legacyAction = action
         }
     }

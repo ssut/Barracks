@@ -103,6 +103,32 @@ public enum ProfileVerifier {
         return report
     }
 
+    public static func verifyDefaultExtra(appURL: URL, record: DefaultExtraRecord) -> VerificationReport {
+        var report = VerificationReport(checks: [], failures: [], warnings: [])
+        func check(_ label: String, _ ok: Bool) {
+            if ok { report.checks.append(label) } else { report.failures.append(label) }
+        }
+        do {
+            let installation = try AppLocator.inspect(appURL, provider: .claude)
+            check("Extra marker", DefaultExtra.record(of: installation) == record)
+            let plist = try PlistDocument.read(appURL.appending(path: "Contents/Info.plist")).values
+            let archive = try AsarArchive.open(installation.asarURL)
+            let integrity = (plist["ElectronAsarIntegrity"] as? [String: Any])?["Resources/app.asar"] as? [String: Any]
+            check("archive integrity hash", integrity?["hash"] as? String == archive.headerSHA256)
+            let package = try JSONSerialization.jsonObject(with: try archive.readFile("package.json")) as? [String: Any] ?? [:]
+            let main = ((package["main"] as? String) ?? "index.js").replacingOccurrences(of: "./", with: "")
+            check("startup hook present", ProfileBootstrap.containsHook(try archive.readFile(main), profileID: DefaultExtra.hookID))
+            check("startup script integrity", try archive.verifyIntegrity(of: main))
+            if let matches = try ElectronIntegrityDigest.matches(appURL: appURL) {
+                check("Electron archive digest matches Info.plist", matches)
+            }
+        } catch {
+            report.failures.append(error.localizedDescription)
+        }
+        Log.info("verify.default_extra", ["passed": String(report.passed), "failures": report.failures.joined(separator: " | ")])
+        return report
+    }
+
     public static func verifyRunningIsolation(profile: Profile, others: [Profile], officialDirectories: [URL]) -> VerificationReport {
         var report = VerificationReport(checks: [], failures: [], warnings: [])
         guard let app = profile.appBundleURL else {

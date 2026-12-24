@@ -543,6 +543,145 @@ func scratchDirectory() throws -> URL {
     }
 }
 
+@Suite struct ClaudeReleaseTests {
+    static func feed(current: String = "19.56994.1", version: String = "19.56994.1", url: String = "https://downloads.claude.ai/releases/darwin/universal/19.56994.1/Claude-abc.zip") -> Data {
+        Data(#"{"currentRelease":"\#(current)","releases":[{"version":"\#(version)","updateTo":{"name":"Claude","version":"\#(version)","pub_date":"2026-12-22T17:20:08.662Z","url":"\#(url)","notes":""}}]}"#.utf8)
+    }
+
+    @Test func readsCurrentRelease() throws {
+        let release = try ClaudeReleaseFeed.parse(Self.feed())
+        #expect(release.version == "19.56994.1")
+        #expect(release.url.lastPathComponent == "Claude-abc.zip")
+        #expect(release.isNewer(than: "19.56994.0"))
+        #expect(release.isNewer(than: "18.35363.2"))
+        #expect(!release.isNewer(than: "19.56994.1"))
+        #expect(!release.isNewer(than: "20.1.0"))
+        #expect(!release.isNewer(than: "unknown"))
+    }
+
+    @Test(arguments: [
+        Data("<html></html>".utf8),
+        Data("{}".utf8),
+        feed(current: "20.0.0"),
+        feed(current: "latest", version: "latest"),
+        feed(url: "http://downloads.claude.ai/Claude.zip"),
+        feed(url: "https://downloads.claude.ai.example.com/Claude.zip"),
+        feed(url: "https://downloads.claude.ai/Claude.dmg"),
+    ])
+    func rejectsUnusableFeed(_ data: Data) {
+        #expect(throws: BarracksError.self) { try ClaudeReleaseFeed.parse(data) }
+    }
+}
+
+@Suite struct DefaultExtraTests {
+    struct Fixture {
+        var home: URL
+        var paths: BarracksPaths
+    }
+
+    static let shaA = String(repeating: "a", count: 64)
+    static let shaB = String(repeating: "b", count: 64)
+
+    func fixture() throws -> Fixture {
+        let home = try scratchDirectory()
+        return Fixture(home: home, paths: BarracksPaths(
+            home: home,
+            supportRoot: home.appending(path: "Support", directoryHint: .isDirectory),
+            appsRoot: home.appending(path: "Apps", directoryHint: .isDirectory),
+            logsRoot: home.appending(path: "Logs", directoryHint: .isDirectory),
+            registersWithLaunchServices: false
+        ))
+    }
+
+    func fakeClaude(at url: URL, version: String = "19.1.0", asar: String = "asar", extra: [String: Any] = [:]) throws -> AppInstallation {
+        let resources = url.appending(path: "Contents/Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        var values: [String: Any] = ["CFBundleIdentifier": AppProvider.claude.officialBundleIdentifier, "CFBundleShortVersionString": version]
+        values.merge(extra) { $1 }
+        try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0).write(to: url.appending(path: "Contents/Info.plist"))
+        try Data(asar.utf8).write(to: resources.appending(path: "app.asar"))
+        return try AppLocator.inspect(url, provider: .claude)
+    }
+
+    func marked(_ sha: String, signature: String = "sig", builder: Int = ProfileAppBuilder.builderVersion) -> [String: Any] {
+        [InfoPlistKeys.defaultSource: sha, InfoPlistKeys.defaultExtra: signature, InfoPlistKeys.builderVersion: builder]
+    }
+
+    @Test func recognisesOnlyMarkedClaude() throws {
+        let fixture = try fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        let plain = try fakeClaude(at: fixture.home.appending(path: "Plain/Claude.app"))
+        #expect(DefaultExtra.record(of: plain) == nil)
+        let bad = try fakeClaude(at: fixture.home.appending(path: "Bad/Claude.app"), extra: marked("../../etc"))
+        #expect(DefaultExtra.record(of: bad) == nil)
+        let patched = try fakeClaude(at: fixture.home.appending(path: "Patched/Claude.app"), extra: marked(Self.shaA))
+        #expect(DefaultExtra.record(of: patched) == DefaultExtraRecord(sourceSHA256: Self.shaA, extraSignature: "sig", builderVersion: ProfileAppBuilder.builderVersion))
+    }
+
+    @Test func reportsNewerClaudeAndOldBuilder() throws {
+        let fixture = try fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        let manager = ProfileManager(paths: fixture.paths)
+        let release = ClaudeRelease(version: "19.2.0", url: URL(string: "https://downloads.claude.ai/Claude.zip")!)
+        let plain = try fakeClaude(at: fixture.home.appending(path: "Plain/Claude.app"))
+        #expect(manager.defaultExtraStatus(of: plain, latest: release) == DefaultExtraStatus(applied: false))
+        let patched = try fakeClaude(at: fixture.home.appending(path: "Patched/Claude.app"), extra: marked(Self.shaA))
+        #expect(manager.defaultExtraStatus(of: patched, latest: release) == DefaultExtraStatus(applied: true, staleness: .appUpdated(from: "19.1.0", to: "19.2.0")))
+        let old = try fakeClaude(at: fixture.home.appending(path: "Old/Claude.app"), extra: marked(Self.shaA, builder: 1))
+        #expect(manager.defaultExtraStatus(of: old) == DefaultExtraStatus(applied: true, staleness: .builderUpdated))
+    }
+
+    @Test func refusesProfileSourceWithoutTrustedOriginal() throws {
+        let fixture = try fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        let manager = ProfileManager(paths: fixture.paths)
+        let main = try fakeClaude(at: fixture.home.appending(path: "Main/Claude.app"), extra: marked(Self.shaA))
+        #expect(throws: BarracksError.self) { try manager.originalClaude(for: main) }
+        let sha = Hashing.sha256Hex(Data("asar".utf8))
+        let unsigned = try fakeClaude(at: fixture.home.appending(path: "Unsigned/Claude.app"), extra: marked(sha))
+        _ = try fakeClaude(at: DefaultExtra.originalURL(sourceSHA256: sha, paths: fixture.paths))
+        #expect(throws: BarracksError.self) { try manager.originalClaude(for: unsigned) }
+    }
+
+    @Test func prunesOnlyUnreferencedOriginals() throws {
+        let fixture = try fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        let kept = DefaultExtra.originalURL(sourceSHA256: Self.shaA, paths: fixture.paths)
+        let dropped = DefaultExtra.originalURL(sourceSHA256: Self.shaB, paths: fixture.paths)
+        for url in [kept, dropped] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        let main = try fakeClaude(at: fixture.home.appending(path: "Main/Claude.app"), extra: marked(Self.shaA))
+        DefaultExtra.pruneOriginals(candidates: [main.appURL, fixture.home.appending(path: "Missing/Claude.app")], paths: fixture.paths)
+        #expect(FileManager.default.fileExists(atPath: kept.path))
+        #expect(!FileManager.default.fileExists(atPath: dropped.path))
+    }
+
+    @Test func keepsClaudeThatChangedMeanwhile() throws {
+        let fixture = try fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        let url = fixture.home.appending(path: "Main/Claude.app")
+        let main = try fakeClaude(at: url)
+        _ = try fakeClaude(at: url, version: "19.2.0", asar: "updated")
+        let staged = fixture.home.appending(path: "Staged/Claude.app")
+        _ = try fakeClaude(at: staged, asar: "patched")
+        #expect(throws: BarracksError.sourceChangedDuringCopy) { try DefaultExtra.replace(main, with: staged, paths: fixture.paths) }
+        #expect(try String(contentsOf: url.appending(path: "Contents/Resources/app.asar"), encoding: .utf8) == "updated")
+    }
+
+    @Test func findsWrappedPermissionErrors() {
+        #expect(DefaultExtra.isPermissionError(CocoaError(.fileWriteNoPermission)))
+        #expect(DefaultExtra.isPermissionError(NSError(domain: "x", code: 1, userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))])))
+        #expect(!DefaultExtra.isPermissionError(CocoaError(.fileNoSuchFile)))
+        #expect(!DefaultExtra.isPermissionError(BarracksError.sourceChangedDuringCopy))
+    }
+
+    @Test func rejectsAppNotSignedByAnthropic() throws {
+        let fixture = try fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        let app = try fakeClaude(at: fixture.home.appending(path: "Main/Claude.app"))
+        #expect(throws: BarracksError.self) { try CodeSigner.verifyOfficial(appURL: app.appURL, provider: .claude) }
+    }
+}
+
 @Suite struct ExtraRunnerTests {
     struct Fixture {
         var root: URL

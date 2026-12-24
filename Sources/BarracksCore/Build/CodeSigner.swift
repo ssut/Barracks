@@ -52,6 +52,17 @@ public enum CodeSigner {
         Log.info("codesign.verified", ["app": appURL.lastPathComponent])
     }
 
+    public static func verifyOfficial(appURL: URL, provider: AppProvider) throws {
+        let requirement = "anchor apple generic and identifier \"\(provider.officialBundleIdentifier)\" and certificate leaf[subject.OU] = \"\(provider.vendorTeamIdentifier)\""
+        let result = try ProcessRunner.run(codesign, ["--verify", "--deep", "--strict", "-R=\(requirement)", appURL.path], allowFailure: true)
+        guard result.status == 0 else {
+            let detail = result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            Log.error("codesign.official_rejected", ["app": appURL.path, "provider": provider.rawValue, "detail": detail])
+            throw BarracksError.signatureInvalid("\(appURL.lastPathComponent) is not the original \(provider.displayName) from its publisher")
+        }
+        Log.info("codesign.official_verified", ["app": appURL.path, "provider": provider.rawValue])
+    }
+
     public static func verifyNestedBundles(appURL: URL) throws {
         let contents = appURL.appending(path: "Contents")
         guard let enumerator = FileManager.default.enumerator(at: contents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return }

@@ -204,7 +204,7 @@ struct SidebarView: View {
                     .selectionDisabled()
                 if let official = model.officials[provider] {
                     HStack(spacing: 10) {
-                        StatusIconView(tint: nil, name: provider.officialIconName, provider: provider, size: 22, state: official.state)
+                        StatusIconView(tint: nil, name: provider.officialIconName, provider: provider, size: 22, state: official.state, rebuildHint: provider == .claude ? model.defaultExtraHint : nil)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Default")
                             if let account = model.accounts[official.dataPath]?.headline {

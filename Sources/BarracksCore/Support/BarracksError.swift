@@ -29,6 +29,8 @@ public enum BarracksError: Error, LocalizedError, Sendable, Equatable {
     case lockUnavailable(String)
     case extraUnavailable(String)
     case electronIntegrity(String)
+    case downloadFailed(String)
+    case appManagementDenied
 
     public var errorDescription: String? {
         switch self {
@@ -86,6 +88,10 @@ public enum BarracksError: Error, LocalizedError, Sendable, Equatable {
             reason
         case .electronIntegrity(let reason):
             "The app's built-in archive check could not be updated: \(reason)"
+        case .downloadFailed(let reason):
+            "Claude could not be downloaded: \(reason)"
+        case .appManagementDenied:
+            "macOS blocked the change. Allow Barracks in System Settings › Privacy & Security › App Management, then try again."
         case .lockUnavailable(let reason):
             "Another Barracks operation is in progress: \(reason)"
         }

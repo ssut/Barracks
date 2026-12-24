@@ -58,6 +58,7 @@ usage: barracks <command> [options]
   verify <profile>
   account <profile> | --official [--provider p]
   discover
+  default-extra [status | apply | update | remove] [--restart]
   migrate [status | restore-default | import-work [--name n] [--color c]]
   icon <out.icns> [--barracks | --color c --name n --provider p [--generated]] [--png]
 global: --root <dir> keeps apps/data/logs under <dir> (for testing), --verbose
@@ -196,6 +197,29 @@ func run() throws -> Int32 {
             "plan": info.plan ?? "",
             "toolEmail": info.toolEmail ?? "",
         ])
+    case "default-extra":
+        let restart = cli.flags.contains("restart")
+        switch rest.first ?? "status" {
+        case "status":
+            let main = try manager.installation(for: .claude)
+            let applied = manager.defaultExtraStatus(of: main).applied
+            let status = manager.defaultExtraStatus(of: main, latest: applied ? try ClaudeReleaseFeed.latest() : nil)
+            printLine("extra on default Claude: \(status.applied ? "applied — \(status.staleness.summary)" : "not applied")")
+            printLine("app: \(main.appURL.path) — \(main.version) — \(main.signatureSummary)")
+        case "apply":
+            try manager.applyDefaultExtra(restartIfRunning: restart, progress: progress)
+            printLine("applied Extra to the default Claude")
+        case "update":
+            let release = try ClaudeReleaseFeed.latest()
+            try manager.applyDefaultExtra(release: release, restartIfRunning: restart, progress: progress)
+            printLine("updated the default Claude to \(release.version)")
+        case "remove":
+            try manager.removeDefaultExtra(restartIfRunning: restart, progress: progress)
+            printLine("restored the original default Claude")
+        default:
+            printLine(usage)
+            return 64
+        }
     case "migrate":
         switch rest.first ?? "status" {
         case "status":

@@ -2,6 +2,7 @@ import Foundation
 
 public enum BuildStep: String, Sendable, CaseIterable {
     case preflight = "Checking app"
+    case downloading = "Downloading Claude"
     case copying = "Copying app"
     case extra = "Applying Extra"
     case hooking = "Adding profile startup hook"
@@ -9,6 +10,7 @@ public enum BuildStep: String, Sendable, CaseIterable {
     case icon = "Drawing icon"
     case signing = "Signing"
     case verifying = "Verifying"
+    case quitting = "Quitting Claude"
     case installing = "Installing"
 }
 
@@ -292,9 +294,9 @@ public final class ProfileAppBuilder: Sendable {
         return result
     }
 
-    func checkDiskSpace(installation: AppInstallation) throws {
+    func checkDiskSpace(installation: AppInstallation, additional: Int64 = 0) throws {
         guard let available = FileOps.availableCapacity(at: paths.stagingRoot) else { return }
-        let required = installation.asarSize * 3 + 512 * 1024 * 1024
+        let required = installation.asarSize * 3 + 512 * 1024 * 1024 + additional
         if available < required {
             throw BarracksError.insufficientDiskSpace(requiredBytes: required, availableBytes: available)
         }

@@ -33,6 +33,8 @@ I have separate personal and work accounts for Claude and ChatGPT, but each desk
 
 Rebuild profiles after the official app updates. Profile creation leaves the original app unchanged.
 
+Extra can also be applied to the Default Claude from its **…** menu. Claude can no longer update itself while Extra is applied, so Barracks offers the update instead. Removing Extra puts the original app back.
+
 **Computer Use profiles must be launched from Barracks.** They use the original ChatGPT Dock name and icon and share its Accessibility and Screen Recording permissions.
 
 ## Build

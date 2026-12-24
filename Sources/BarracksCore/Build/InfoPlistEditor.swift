@@ -6,6 +6,8 @@ public enum InfoPlistKeys {
     public static let dataDirectory = "BarracksDataDirectory"
     public static let profileIconFile = "barracks-profile.icns"
     public static let realExecutable = "BarracksRealExecutable"
+    public static let defaultSource = "BarracksDefaultSource"
+    public static let defaultExtra = "BarracksDefaultExtra"
 }
 
 public struct PlistDocument {
@@ -51,11 +53,7 @@ public enum InfoPlistEditor {
         var env = doc.values["LSEnvironment"] as? [String: Any] ?? [:]
         for (key, value) in edit.environment { env[key] = value }
         doc.values["LSEnvironment"] = env
-        if let hash = edit.asarHeaderSHA256 {
-            var integrity = doc.values["ElectronAsarIntegrity"] as? [String: Any] ?? [:]
-            integrity["Resources/app.asar"] = ["algorithm": "SHA256", "hash": hash]
-            doc.values["ElectronAsarIntegrity"] = integrity
-        }
+        if let hash = edit.asarHeaderSHA256 { setArchiveHash(hash, in: &doc) }
         if let icon = edit.iconFile {
             doc.values.removeValue(forKey: "CFBundleIconName")
             doc.values["CFBundleIconFile"] = icon
@@ -67,6 +65,22 @@ public enum InfoPlistEditor {
         doc.values[InfoPlistKeys.builderVersion] = edit.builderVersion
         try doc.write()
         Log.info("plist.main_updated", ["bundle_id": edit.bundleIdentifier, "display_name": edit.displayName])
+    }
+
+    static func setArchiveHash(_ hash: String, in doc: inout PlistDocument) {
+        var integrity = doc.values["ElectronAsarIntegrity"] as? [String: Any] ?? [:]
+        integrity["Resources/app.asar"] = ["algorithm": "SHA256", "hash": hash]
+        doc.values["ElectronAsarIntegrity"] = integrity
+    }
+
+    public static func applyDefaultExtra(_ record: DefaultExtraRecord, asarHeaderSHA256: String, appURL: URL) throws {
+        var doc = try PlistDocument.read(appURL.appending(path: "Contents/Info.plist"))
+        setArchiveHash(asarHeaderSHA256, in: &doc)
+        doc.values[InfoPlistKeys.defaultSource] = record.sourceSHA256
+        doc.values[InfoPlistKeys.defaultExtra] = record.extraSignature
+        doc.values[InfoPlistKeys.builderVersion] = record.builderVersion
+        try doc.write()
+        Log.info("plist.default_extra_updated", ["source_sha256": record.sourceSHA256, "signature": record.extraSignature])
     }
 
     public static let signedNestedRoots = ["Contents/Frameworks", "Contents/Helpers", "Contents/PlugIns", "Contents/XPCServices", "Contents/Library"]
