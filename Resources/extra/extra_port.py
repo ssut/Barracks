@@ -189,6 +189,48 @@ def replace_regex(path, pattern, replacement, expected=1):
     path.write_text(updated)
 
 
+def find_settings_pane_in_grid(settings):
+    replace_text(
+        settings,
+        "    return node.offsetWidth * node.offsetHeight;\n",
+        "    var own = node.offsetWidth * node.offsetHeight;\n"
+        "    if (own > 0 || !unboxed(node)) return own;\n"
+        "    var sum = 0;\n"
+        "    for (var i = 0; i < node.children.length; i++) sum += area(node.children[i]) || 0;\n"
+        "    return sum;\n",
+        1,
+    )
+    replace_text(
+        settings,
+        "  function area(node) {\n",
+        "  function unboxed(node) {\n"
+        '    try { return getComputedStyle(node).display === "contents"; } catch (e) { return false; }\n'
+        "  }\n"
+        "\n"
+        "  function boxed(node) {\n"
+        "    while (unboxed(node)) {\n"
+        "      var next = null, nextArea = 0;\n"
+        "      for (var i = 0; i < node.children.length; i++) {\n"
+        "        var a = area(node.children[i]) || 0;\n"
+        "        if (a > nextArea) { nextArea = a; next = node.children[i]; }\n"
+        "      }\n"
+        "      if (!next) break;\n"
+        "      node = next;\n"
+        "    }\n"
+        "    return node;\n"
+        "  }\n"
+        "\n"
+        "  function area(node) {\n",
+        1,
+    )
+    replace_text(
+        settings,
+        "      if (best && bestArea >= MIN_PANE_AREA) return scrollBody(best) || best;\n",
+        "      if (best && bestArea >= MIN_PANE_AREA) return scrollBody(boxed(best)) || boxed(best);\n",
+        1,
+    )
+
+
 def adapt_claude_2_7032(source):
     replace_text(
         source / "patches/core/add_feature_custom_themes.nim",
@@ -253,6 +295,7 @@ def adapt_claude_2_7032(source):
             1,
         )
     settings = source / "js/extra_settings_page.js"
+    find_settings_pane_in_grid(settings)
     replace_text(
         settings,
         'if (!window.claudeAppBindings || !api || typeof api.flagsCatalog !== "function") {',
@@ -400,6 +443,7 @@ def adapt_claude_4_16336(source):
             1,
         )
     settings = source / "js/extra_settings_page.js"
+    find_settings_pane_in_grid(settings)
     replace_text(
         settings,
         'if (!window.claudeAppBindings || !api || typeof api.flagsCatalog !== "function") {',
