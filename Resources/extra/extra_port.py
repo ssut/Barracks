@@ -571,6 +571,36 @@ def adapt_claude_18_19841(source):
     )
 
 
+def adapt_claude_19_56994(source):
+    adapt_claude_18_19841(source)
+    replace_text(
+        source / "patches/core/add_growthbook_overrides.nim",
+        r"""\.length[^"`]{0,100}[^"`]{0,100}["`]\[growthbook\]""",
+        r"""\.length[^{}]{0,100}[^{}]{0,100}[^{}]{0,100}[^{}]{0,100}["`]\[growthbook\]""",
+        1,
+    )
+    title = source / "patches/core/fix_profile_window_title.nim"
+    replace_text(
+        title,
+        "const FACTORY_BODY_WINDOW = 400\n",
+        "const FACTORY_BODY_WINDOW = 400\n"
+        "const TITLE_WRAPPER =\n"
+        '  re2(r"function ([\\w$]+)\\(([\\w$]+)(?:,[\\w$]+)*\\)\\{([\\w$]+)\\(([\\w$]+)\\)[,;}]")\n',
+        1,
+    )
+    replace_text(
+        title,
+        '  let call = re2(r"[^\\w$.]" & escapeRe(helpers[0]) & r"\\(([\\w$]+)\\)")\n',
+        "  var callees = @[escapeRe(helpers[0])]\n"
+        "  for m in result.findAll(TITLE_WRAPPER):\n"
+        "    if result[m.group(1)] == result[m.group(3)] and result[m.group(2)] == helpers[0]:\n"
+        "      callees.add escapeRe(result[m.group(0)])\n"
+        '  echo &"  [INFO] title lock helper {helpers[0]} is reachable through {callees.len - 1} wrappers"\n'
+        '  let call = re2(r"[^\\w$.](?:" & callees.join("|") & r")\\(([\\w$]+)(?:,[\\w$.]+)*\\)")\n',
+        1,
+    )
+
+
 def compile_patches(source, patches):
     for executable in ("nim", "nimble", "make", "xcrun"):
         if shutil.which(executable) is None:
@@ -594,6 +624,39 @@ def compile_patches(source, patches):
 HEADER_RE = re.compile(r"@patch-(target|type):\s*(\S+)")
 BUNDLE_FORMAT = 2
 GENERATIONS = [
+    {
+        "id": "claude-19.56994",
+        "minimum_claude": "19.56994.0",
+        "commit": "adc0509f90a37427911a0de2cafb61ca62d39804",
+        "overlays": [
+            {
+                "commit": "fc1fc197bf43f8215800a4d990ca81e4f9b8b156",
+                "paths": [
+                    "js/files_quick_open_worker.js",
+                    "patches/community/add_feature_files_quick_open.nim",
+                    "patches/community/add_feature_files_quick_open_worker.nim",
+                ],
+            },
+        ],
+        "adapt": adapt_claude_19_56994,
+        "main_append": WINDOW_CONTROLS_HOOK + "\n" + FONTS_MAIN + "\n",
+        "patches": [
+            "core/add_feature_custom_themes",
+            "core/add_feature_extra_settings",
+            "core/add_feature_extra_settings_bridge",
+            "core/add_growthbook_overrides",
+            "core/fix_profile_window_title",
+            "community/add_feature_theme_picker",
+            "community/add_feature_diff_views",
+            "community/add_feature_diff_views_bridge",
+            "community/add_feature_files_quick_open",
+            "community/add_feature_files_quick_open_bridge",
+            "community/add_feature_files_quick_open_worker",
+            "community/add_feature_panel_tabs",
+            "community/add_feature_panel_tabs_bridge",
+            "community/add_feature_window_controls",
+        ],
+    },
     {
         "id": "claude-18.19841",
         "minimum_claude": "18.19841.0",
