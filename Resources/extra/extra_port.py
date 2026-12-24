@@ -599,6 +599,19 @@ def adapt_claude_19_56994(source):
         '  let call = re2(r"[^\\w$.](?:" & callees.join("|") & r")\\(([\\w$]+)(?:,[\\w$.]+)*\\)")\n',
         1,
     )
+    picker = source / "patches/community/add_feature_theme_picker.nim"
+    replace_text(
+        picker,
+        "if(!__cdbPk_enabled())return;\n__cdbPk_open();",
+        "if(!__cdbPk_enabled())return;_e.preventDefault();\n__cdbPk_open();",
+        1,
+    )
+    replace_text(
+        picker,
+        '"if(!__cdbPk_enabled())return;",',
+        '"if(!__cdbPk_enabled())return;_e.preventDefault();",',
+        1,
+    )
 
 
 def compile_patches(source, patches):
